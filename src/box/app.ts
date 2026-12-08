@@ -52,7 +52,7 @@ import { DEFAULT_SETTINGS } from '../model/types';
 const mapSettings = (): MapSettings => ({ ...DEFAULT_SETTINGS, ...(doc.settings ?? {}) });
 import { type Loop } from '../model/outline';
 import { exportBoxGlb, exportBoxNmo, exportBoxObj, exportBoxScene } from './export';
-import { bvmLink, embedded, hostTheme, initHostBridge, launchRockoon, ROCKOON_DOWNLOAD, type RockoonAction, saveToHost } from './rockoon';
+import { bvmLink, embedded, hostTheme, initHostBridge, launchRockoon, ROCKOON_DOWNLOAD, type RockoonAction, saveFileToHost, saveToHost } from './rockoon';
 import type { MapSettings } from '../model/types';
 import {
   AssetElem, Box, DX, DY, Dir, Doc, Elem, Obj, PieceType, RailElem, SINK_DEPTH, Style, ZoneElem, anchorRects, baseSpec, boxTopAt, canTilt, dirToLocal, elemXf,
@@ -265,7 +265,24 @@ function setMapName(name: string) {
   cleanDoc = null;
   save();
 }
-mapNameEl.addEventListener('change', () => { setMapName(mapNameEl.value.trim()); renameMap(localStorage, mapId, doc.name ?? ''); });
+/** 把名字框里正在打的字记到地图上（不改框里的内容，免得打断输入） */
+function readMapName() {
+  const name = mapNameEl.value.trim();
+  if (name === (doc.name ?? '')) return;
+  if (name) doc.name = name; else delete doc.name;
+  cleanDoc = null;
+  save();
+  renameMap(localStorage, mapId, name);
+}
+mapNameEl.addEventListener('input', readMapName);
+mapNameEl.addEventListener('change', () => { readMapName(); syncMapName(); });
+/** 现在的地图名：保存、导出、交给 Rockoon 都从这里拿；光标还在名字框里时先同步一次 */
+function currentMapName() {
+  if (document.activeElement === mapNameEl) readMapName();
+  return doc.name ?? '';
+}
+/** 保存、导出用的文件名（不带扩展名） */
+const fileName = () => currentMapName().replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim() || 'map';
 mapNameEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'Escape') mapNameEl.blur(); });
 syncMapName();
 const redo: string[] = [];
@@ -4688,6 +4705,8 @@ async function openHistory() {
     if (m.id === mapId) { close(); return; }
     try {
       const d = await decodeShare(m.code);
+      // 在列表里改名只改了记录，地图码里还是旧名字
+      if (m.name) d.name = m.name; else delete d.name;
       close();
       await switchMap(d, m.id);
       flash(`已打开「${m.name || UNNAMED}」`);
@@ -4698,8 +4717,9 @@ async function openHistory() {
 let exporting = false;
 async function exportNmo() {
   if (exporting) return;
+  if (embedded) { await exportToHost(false); return; }
   if (!await openCheck(true)) return;
-  const file = `${(doc.name ?? '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'map'}.nmo`;
+  const file = `${fileName()}.nmo`;
   try {
     exporting = true;
     flash('正在生成 .nmo…');
@@ -4725,7 +4745,7 @@ async function exportRockoon(action: Exclude<RockoonAction, 'open'>) {
   if (!Object.keys(full.elems).length) { flash('地图是空的', true); return; }
   let link;
   try {
-    link = await bvmLink(await encodeShare(full), doc.name ?? '', mapId, action,
+    link = await bvmLink(await encodeShare(full), currentMapName(), mapId, action,
       () => askConfirm('这张图比较大，放不进链接，要经剪贴板交给 Rockoon：剪贴板里原来的内容会被替换（Rockoon 读完就清空）。继续？', '继续'));
   } catch (err) { console.error(err); flash(`交给 Rockoon 失败：${(err as Error).message}`, true); return; }
   if (!link) return;
@@ -4751,6 +4771,13 @@ async function exportToHost(play: boolean) {
     else if (r.message) flash(r.message, true);
   } catch (err) { console.error(err); flash(`导出失败：${(err as Error).message}`, true); }
   finally { exporting = false; }
+}
+/** 内嵌时「保存为文件」、导出模型：交给 Rockoon 写进游戏的地图目录。等回话时不占着 exporting：旧版 Rockoon 不认这条消息，不会回 */
+async function sendFileToHost(file: string, data: Uint8Array) {
+  flash(`正在交给 Rockoon 保存 ${file}…`);
+  const r = await saveFileToHost(file, data);
+  if (r.ok) flash(`已保存到游戏的地图目录：${file}`);
+  else flash(`保存 ${file} 失败：${r.message || 'Rockoon 没有说明原因'}`, true);
 }
 /** Rockoon 的地图列表里点了「在制图器中编辑」：把这个 .nmo 当成一张新地图打开（当前地图留在历史里） */
 async function openFromHost(name: string, data: Uint8Array) {
@@ -4786,12 +4813,13 @@ initHostBridge({
 async function exportModel(fmt: 'obj' | 'glb') {
   if (exporting) return;
   if (!Object.keys(fullDoc().elems).length) { flash('地图是空的', true); return; }
-  const base = (doc.name ?? '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'map';
+  const base = fileName();
   const file = `${base}.${fmt === 'obj' ? 'zip' : 'glb'}`;
   try {
     exporting = true;
     flash(`正在生成 ${file}…`);
     const { data } = fmt === 'obj' ? await exportBoxObj(fullDoc(), base) : await exportBoxGlb(fullDoc());
+    if (embedded) { exporting = false; await sendFileToHost(file, data); return; }
     download(file, data as BlobPart, fmt === 'obj' ? 'application/zip' : 'model/gltf-binary');
     flash(`已导出 ${file}`);
   } catch (err) { console.error(err); flash(`导出失败：${(err as Error).message}`, true); }
@@ -6328,13 +6356,15 @@ document.addEventListener('paste', (e) => {
 });
 
 // ---------------- 地图文件（.bvm）：保存到电脑上、从电脑上打开 ----------------
-const fileName = () => (doc.name ?? '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'map';
 async function saveFile() {
   const full = fullDoc();
   if (!Object.keys(full.elems).length) { flash('地图是空的', true); return; }
+  const file = fileName() + BVM_EXT;
   try {
-    download(fileName() + BVM_EXT, await encodeBvm(full), 'application/json');
-    flash(`已保存 ${fileName()}${BVM_EXT}：以后用「文件 → 打开地图文件」打开`);
+    const text = await encodeBvm(fullDoc());
+    if (embedded) { await sendFileToHost(file, new TextEncoder().encode(text)); return; }
+    download(file, text, 'application/json');
+    flash(`已保存 ${file}：以后用「文件 → 打开地图文件」打开`);
   } catch (err) { flash(`保存失败：${(err as Error).message}`, true); }
 }
 /** 打不开的文件：弹框说清楚是哪个文件、为什么（一闪而过的提示容易错过） */

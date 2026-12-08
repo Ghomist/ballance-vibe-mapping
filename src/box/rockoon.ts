@@ -64,12 +64,15 @@ export function launchRockoon(url: string, wait = 4000): Promise<boolean> {
 }
 
 // ---- 内嵌在 Rockoon 里 ----
-// 消息都带 ns: 'bvm-rockoon'：BVM 发 ready / save，Rockoon 回 hello / saved，hello 和 theme 带着 Rockoon 的明暗，
+// 消息都带 ns: 'bvm-rockoon'：BVM 发 ready / save / save-file，Rockoon 回 hello / saved，hello 和 theme 带着 Rockoon 的明暗，
 // 还会发 open（地图列表里点「在制图器中编辑」，带 .nmo 文件）和 open-code（浏览器里的 BVM 通过深链交过来的地图码）
 
 const NS = 'bvm-rockoon';
-/** Rockoon 页面的来源：正式版 tauri.localhost，开发时 vite 的 1420 端口 */
-const HOST_ORIGIN = /^(https?:\/\/tauri\.localhost|tauri:\/\/localhost|http:\/\/(127\.0\.0\.1|localhost):1420)$/;
+/**
+ * Rockoon 页面的来源：Wails v2 版是 wails.localhost（Windows）、wails://wails（macOS / Linux），开发时 34115 端口；
+ * 旧的 Tauri 版是 tauri.localhost、tauri://localhost，开发时 1420 端口
+ */
+const HOST_ORIGIN = /^(https?:\/\/(tauri|wails)\.localhost(:\d+)?|(tauri|wails):\/\/(localhost|wails(\.localhost)?)(:\d+)?|http:\/\/(127\.0\.0\.1|localhost):(1420|34115))$/;
 
 /** 是不是被 Rockoon 内嵌着 */
 export const embedded = window.parent !== window && new URLSearchParams(location.search).get('host') === 'rockoon';
@@ -98,11 +101,12 @@ export function initHostBridge(h: HostHandlers) {
   if (!embedded) return;
   window.addEventListener('message', (e) => {
     if (e.source !== window.parent || !HOST_ORIGIN.test(e.origin)) return;
-    const m = e.data as { ns?: string; type?: string; id?: number | string; ok?: boolean; message?: string; name?: string; data?: Uint8Array; code?: string; action?: string; theme?: string };
+    const m = e.data as { ns?: string; type?: string; id?: number | string; ok?: boolean; message?: string; name?: string; data?: unknown; code?: string; action?: string; theme?: string };
     if (m?.ns !== NS) return;
     hostOrigin = e.origin;
     if ((m.type === 'hello' || m.type === 'theme') && (m.theme === 'dark' || m.theme === 'light')) h.theme(m.theme);
-    if (m.type === 'open' && typeof m.name === 'string' && m.data instanceof Uint8Array) h.openFile(m.name, m.data);
+    const data = m.data instanceof Uint8Array ? m.data : m.data instanceof ArrayBuffer ? new Uint8Array(m.data) : null;
+    if (m.type === 'open' && typeof m.name === 'string' && data) h.openFile(m.name, data);
     else if (m.type === 'open-code' && typeof m.code === 'string') {
       const action: RockoonAction = m.action === 'play' || m.action === 'save' ? m.action : 'open';
       h.openCode(m.code, typeof m.name === 'string' ? m.name : '', typeof m.id === 'string' ? m.id : '', action);
@@ -126,5 +130,16 @@ export function saveToHost(file: string, data: Uint8Array, textures: Map<string,
   return new Promise((res) => {
     pending.set(id, res);
     window.parent.postMessage({ ns: NS, type: 'save', id, file, data, textures: [...textures].map(([name, d]) => ({ name, data: d })), play }, origin);
+  });
+}
+
+/** 地图文件、模型（.bvm / .zip / .glb）交给 Rockoon 写进当前游戏的 ModLoader/Maps（内嵌时 WebView 里的浏览器下载不好使） */
+export function saveFileToHost(file: string, data: Uint8Array): Promise<{ ok: boolean; message?: string }> {
+  if (!embedded || !hostOrigin) return Promise.resolve({ ok: false, message: 'Rockoon 还没连上，稍等一下再试' });
+  const id = ++seq;
+  const origin = hostOrigin;
+  return new Promise((res) => {
+    pending.set(id, res);
+    window.parent.postMessage({ ns: NS, type: 'save-file', id, file, data }, origin);
   });
 }

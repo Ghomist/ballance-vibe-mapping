@@ -4,6 +4,13 @@ export interface ChangeEntry { version: string; date: string; items: string[] }
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    version: '2026.12.08', date: '2026-12-08', items: [
+      '适配新版 Rockoon：内嵌的制图器能重新连上，打开、保存、试玩恢复正常',
+      '内嵌在 Rockoon 里时，导出 NMO、保存为文件、导出 OBJ / glTF 都直接存进游戏的 ModLoader/Maps，不再走浏览器下载',
+      '修复导出、保存的文件名不是顶栏地图名：在历史里改过名的地图重新打开后变回旧名；名字框里刚打的字还没确认时用的是旧名',
+    ],
+  },
+  {
     version: '2026.11.26.2', date: '2026-11-26', items: [
       '「文件 → Rockoon」不用再选游戏目录：地图直接交给 Rockoon，存进它当前选中的游戏（大地图经剪贴板交过去）；在浏览器里点会切到 Rockoon 的在线制图器打开这张图，再保存、试玩',
       '内嵌在 Rockoon 里时亮色 / 暗色跟着 Rockoon 走，不再显示 BVM 自己的主题开关',
