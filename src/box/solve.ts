@@ -11,7 +11,7 @@
 //    得到的每一小块上距离都是一个线性函数，顶点上算出的 UV、高度插值后是精确的。
 //    每个 box 只在自己的格子里生成网格，但距离场看的是整片路面，所以接缝两边算出来的结果完全一致。
 import type { MatName, MeshPart, V2, V3 } from '../geom/floor';
-import { fixTJunctions, limitTriSize } from '../geom/floor';
+import { dropDegenerate, fixTJunctions, limitTriSize } from '../geom/floor';
 import { type Edge as OEdge, type Loop, bridgeGaps, loopsFromEdges, push as pushEdge } from '../model/outline';
 import {
   type AssetElem, BAND, Box, DX, DY, Dir, Doc, EPS_TOUCH, Elem, FaceKind, Obj, Piece, type RailElem, SINK_DEPTH, Style,
@@ -1561,8 +1561,10 @@ function meshLayer(L: Layer, out: Map<number, ElemMeshOut>) {
   for (const [rep, groups] of pending) {
     const m = mb(rep);
     const tv = tops.get(rep) ?? (tops.set(rep, []), tops.get(rep)!);
-    for (const { w, polys } of groups.values()) {
-      for (const tri of solveOpts.merge ? unionTriangulate(polys) : polys.flatMap((p) => p.slice(1, -1).map((_, i) => [p[0], p[i + 1], p[i + 2]]))) {
+    const gs = [...groups.values()];
+    const merged = solveOpts.merge ? gridTriangulate(gs.map((g) => g.polys)) : null;
+    for (const [gi, { w, polys }] of gs.entries()) {
+      for (const tri of merged ? merged[gi] : polys.flatMap((p) => p.slice(1, -1).map((_, i) => [p[0], p[i + 1], p[i + 2]]))) {
         const pts: V3[] = [], uvs: V2[] = [];
         for (const p of tri) {
           const d = clamp(linVal(w, p), 0, BAND);
@@ -1615,6 +1617,9 @@ function meshLayer(L: Layer, out: Map<number, ElemMeshOut>) {
       const byT = new Map<string, [number, number]>();
       for (const p of on) byT.set(p[e.ax].toFixed(6), [p[e.ax], p[2]]);
       ts = [...byT.values()].sort((p, q) => p[0] - q[0]);
+    } else {
+      // 和顶面一样在格线上断开（顶面三角化按 TRI_CELL 的格子切），侧面的四边形不会太长，也和顶面的顶点对得上
+      for (let c = Math.floor(e.a / TRI_CELL + 1e-9) + 1; c * TRI_CELL < e.b - 1e-9; c++) ts.splice(ts.length - 1, 0, [c * TRI_CELL, 0]);
     }
     for (let i = 0; i + 1 < ts.length; i++) {
       const [t0, d0] = ts[i], [t1, d1] = ts[i + 1];
@@ -1639,9 +1644,9 @@ function meshLayer(L: Layer, out: Map<number, ElemMeshOut>) {
     for (const [k, p] of Object.entries(src) as [MatName, MeshPart][]) parts[k] = { pos: p.pos.slice(), uv: p.uv.slice(), ...(p.own ? { own: p.own.slice() } : {}) };
     return parts;
   };
-  // 新算的网格去掉 T 形接口（合并小块时去掉的共线点正是相邻部分接上来的地方），再放进缓存
-  // 先把太大太细长的三角形劈小（游戏引擎的限制），再去掉 T 形接口
-  for (const m of builders.values()) { limitTriSize(m.parts); fixTJunctions(m.parts); }
+  // 新算的网格先把还太大的三角形劈小（游戏引擎的限制；顶面、侧面按格子切过，这里兜底很厚的侧面等），
+  // 再去掉 T 形接口（合并小块时去掉的共线点正是相邻部分接上来的地方），再放进缓存
+  for (const m of builders.values()) { limitTriSize(m.parts); fixTJunctions(m.parts); dropDegenerate(m.parts); }
   for (const [id, m] of builders) { const sig = compSig.get(id); if (sig !== undefined) nextMeshCache.set(sig, { id, parts: copyParts(m.parts) }); }
   for (const [id, hit] of cached) {
     const b = new MeshBuilder();
@@ -1671,17 +1676,18 @@ function linKey(l: Lin): string {
  * 小块之间的公共边成对抵消（一边的顶点落在另一边上时先把边切开），剩下的边连成环：逆时针的是外圈，顺时针的是洞。
  * 函数在整块上是同一个线性函数，所以顶点上算出的 UV、高度和原来逐块算的完全一样，n 个顶点的多边形只要 n − 2 个三角形。
  */
-function unionTriangulate(polys: Poly[]): V2[][] {
+function unionTriangulate(polys: Poly[], keep?: Map<string, V2>): V2[][] {
   // 只有一块（凸多边形）：去掉共线点后扇形三角化就是最少的
-  if (polys.length === 1) {
+  if (polys.length === 1 && !keep?.size) {
     const ring = dropCollinear(polys[0]);
     return ring.length < 3 ? [] : ring.slice(1, -1).map((_, i) => [ring[0], ring[i + 1], ring[i + 2]]);
   }
-  const Q = 1e6;
-  const key = (p: V2) => `${Math.round(p[0] * Q)},${Math.round(p[1] * Q)}`;
+  const key = vkey;
   const pts = new Map<string, V2>();
   const rings = polys.map((p) => (signedArea(p) < 0 ? [...p].reverse() : p));
   for (const r of rings) for (const p of r) if (!pts.has(key(p))) pts.set(key(p), p);
+  // 别的函数的小块用到的顶点：落在边上的也切开，合并后留着（不当共线点去掉），这样两边的网格在这里对得上，不留 T 形接口
+  if (keep) for (const [k, p] of keep) if (!pts.has(k)) pts.set(k, p);
   const vgrid = new Grid<[string, V2]>(2.5);
   for (const e of pts.entries()) vgrid.add(e, e[1][0], e[1][1], e[1][0], e[1][1]);
   // 有向边（顶点落在边上的先切开），统计次数
@@ -1744,7 +1750,7 @@ function unionTriangulate(polys: Poly[]): V2[][] {
       cur = cands.splice(bi, 1)[0];
       left--;
     }
-    const ring = dropCollinear(loop.map((k) => pts.get(k)!));
+    const ring = dropCollinear(loop.map((k) => pts.get(k)!), keep);
     if (ring.length >= 3 && Math.abs(signedArea(ring)) > 1e-10) loops.push(ring);
   }
   // 外圈（逆时针）带上落在它里面的洞（顺时针），用 earcut 三角化
@@ -1758,8 +1764,106 @@ function unionTriangulate(polys: Poly[]): V2[][] {
   }
   return tris;
 }
+/** 顶面三角化的格子边长：一个格子里的三角形最长边不超过 TRI_CELL·√2（≈ 28），远小于游戏引擎的上限 50 */
+const TRI_CELL = 20;
+
+const vkey = (p: V2) => `${Math.round(p[0] * 1e6)},${Math.round(p[1] * 1e6)}`;
+
+/**
+ * 顶面三角化：游戏引擎里三角形不能太大、太细长。长长的合并多边形直接 earcut 会出几百长、外接圆直径上万的细条；
+ * 后面再去 T 形接口（在别的顶点处劈开长边）也会劈出接近 180° 的细条。所以：
+ * 1. 每个函数的小块先沿固定的格线（x、y 都是 TRI_CELL 的整数倍）切开，按格子分别合并、三角化，边都不超过 TRI_CELL·√2；
+ *    格线是固定的，相邻两片在格线上切出的点一样；
+ * 2. 别的函数（同一片路面）的小块的顶点落在这个函数的边上的，合并时留着，一开始就不出 T 形接口；
+ * 3. 每个格子三角化后做 Delaunay 翻边，把细长的对角线换成短的。
+ * 面积为 0 的小块（求解切出来的零宽条）直接丢掉。
+ */
+function gridTriangulate(groups: Poly[][]): V2[][][] {
+  const cellsOf = groups.map((polys) => {
+    const cells = new Map<string, Poly[]>();
+    for (const poly of polys) {
+      if (area(poly) < 1e-8) continue;
+      let pieces = [poly];
+      for (const ax of [0, 1] as const) {
+        const lo = Math.min(...poly.map((p) => p[ax])), hi = Math.max(...poly.map((p) => p[ax]));
+        for (let c = Math.floor(lo / TRI_CELL + 1e-9) + 1; c * TRI_CELL < hi - 1e-9; c++) {
+          const line: Line = ax === 0 ? [1, 0, c * TRI_CELL] : [0, 1, c * TRI_CELL];
+          pieces = pieces.flatMap((q) => splitPoly(q, line) ?? [q]);
+        }
+      }
+      for (const q of pieces) {
+        const [cx, cy] = centroid(q), k = `${Math.floor(cx / TRI_CELL)},${Math.floor(cy / TRI_CELL)}`;
+        (cells.get(k) ?? (cells.set(k, []), cells.get(k)!)).push(q);
+      }
+    }
+    return cells;
+  });
+  // 每个顶点被哪些（函数, 格子）用到，按顶点所在的格子（落在格线上的算进两边的格子）分桶。
+  // 别的函数、或者同一个函数的另一个格子用到的点要留着：不然这边合并时当共线点去掉，那边的点就落在这边的边中间（T 形接口）
+  const byCell = new Map<string, Map<string, { p: V2; tags: Set<string> }>>();
+  cellsOf.forEach((cells, gi) => {
+    for (const [ck, ps] of cells) for (const q of ps) for (const p of q) {
+      const k = vkey(p), E = 1e-6, tag = `${gi}|${ck}`;
+      const xs = new Set([Math.floor((p[0] - E) / TRI_CELL), Math.floor((p[0] + E) / TRI_CELL)]);
+      const ys = new Set([Math.floor((p[1] - E) / TRI_CELL), Math.floor((p[1] + E) / TRI_CELL)]);
+      for (const x of xs) for (const y of ys) {
+        const bk = `${x},${y}`;
+        const m = byCell.get(bk) ?? (byCell.set(bk, new Map()), byCell.get(bk)!);
+        const v = m.get(k) ?? (m.set(k, { p, tags: new Set() }), m.get(k)!);
+        v.tags.add(tag);
+      }
+    }
+  });
+  return cellsOf.map((cells, gi) => [...cells].flatMap(([ck, ps]) => {
+    // 这个格子里的小块可能因为切不开（切出来面积为 0）稍稍越过格线，所以把周围的桶也看一遍
+    const keep = new Map<string, V2>(), tag = `${gi}|${ck}`;
+    const [cx, cy] = ck.split(',').map(Number);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      for (const [k, v] of byCell.get(`${cx + dx},${cy + dy}`) ?? []) if (v.tags.size > 1 || !v.tags.has(tag)) keep.set(k, v.p);
+    }
+    // 面积为 0 的三角形（挨得极近的点、零宽的尖角）丢掉：它盖不住任何东西，边上留下的缝由随后的去 T 形接口补上
+    return delaunayFlip(unionTriangulate(ps, keep)).filter((t) => area(t) > 1e-7);
+  }));
+}
+
+/** Delaunay 翻边：两个三角形共用的边，对面的顶点落在外接圆里（两个对角之和大于 180°）且拼成的四边形是凸的，就换成另一条对角线。外圈的边不动 */
+function delaunayFlip(tris: V2[][]): V2[][] {
+  if (tris.length < 2) return tris;
+  const Q = 1e6, key = (p: V2) => `${Math.round(p[0] * Q)},${Math.round(p[1] * Q)}`;
+  const T = tris.map((t) => (signedArea(t) < 0 ? [t[0], t[2], t[1]] : [...t]));
+  const cross = (o: V2, a: V2, b: V2) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  // D 在逆时针三角形 ABC 的外接圆里
+  const inCircle = (a: V2, b: V2, c: V2, d: V2) => {
+    const ax = a[0] - d[0], ay = a[1] - d[1], bx = b[0] - d[0], by = b[1] - d[1], cx = c[0] - d[0], cy = c[1] - d[1];
+    const det = (ax * ax + ay * ay) * (bx * cy - cx * by) - (bx * bx + by * by) * (ax * cy - cx * ay) + (cx * cx + cy * cy) * (ax * by - bx * ay);
+    const sc = Math.max(ax * ax + ay * ay, bx * bx + by * by, cx * cx + cy * cy);
+    return det > 1e-9 * sc * sc;
+  };
+  for (let pass = 0, flipped = true; flipped && pass < 50; pass++) {
+    flipped = false;
+    const edge = new Map<string, [number, number]>();
+    for (let i = 0; i < T.length; i++) for (let e = 0; e < 3; e++) edge.set(`${key(T[i][e])}>${key(T[i][(e + 1) % 3])}`, [i, e]);
+    const done = new Set<number>();
+    for (let i = 0; i < T.length; i++) {
+      if (done.has(i)) continue;
+      for (let e = 0; e < 3; e++) {
+        const A = T[i][e], B = T[i][(e + 1) % 3], C = T[i][(e + 2) % 3];
+        const o = edge.get(`${key(B)}>${key(A)}`);
+        if (!o || done.has(o[0]) || o[0] === i) continue;
+        const D = T[o[0]][(o[1] + 2) % 3];
+        if (!inCircle(A, B, C, D)) continue;
+        // 换成 C–D：两个新三角形都要是逆时针、面积不为 0（四边形是凸的）
+        if (cross(A, D, C) <= 1e-12 || cross(D, B, C) <= 1e-12) continue;
+        T[i] = [A, D, C]; T[o[0]] = [D, B, C];
+        done.add(i); done.add(o[0]); flipped = true;
+        break;
+      }
+    }
+  }
+  return T;
+}
 /** 去掉多边形上共线的点（三角形不动） */
-function dropCollinear(poly: Poly): Poly {
+function dropCollinear(poly: Poly, keep?: Map<string, V2>): Poly {
   const ring = [...poly];
   for (let changed = true; changed && ring.length > 3;) {
     changed = false;
@@ -1767,7 +1871,7 @@ function dropCollinear(poly: Poly): Poly {
       const a = ring[(i + ring.length - 1) % ring.length], p = ring[i], b = ring[(i + 1) % ring.length];
       const cr = (p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0]);
       const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-      if (Math.abs(cr) / l < 1e-7 && (p[0] - a[0]) * (b[0] - p[0]) + (p[1] - a[1]) * (b[1] - p[1]) >= 0) { ring.splice(i, 1); i--; changed = true; }
+      if (Math.abs(cr) / l < 1e-7 && !keep?.has(vkey(p)) && (p[0] - a[0]) * (b[0] - p[0]) + (p[1] - a[1]) * (b[1] - p[1]) >= 0) { ring.splice(i, 1); i--; changed = true; }
     }
   }
   return ring;

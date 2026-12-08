@@ -95,7 +95,14 @@ export function boxGeomScenarios(check: Check, scenario: Scenario) {
     check(joinedTris !== closedTris, '接上路面后两头不再是封口的花纹');
     check(joined.loops.length === 1 && joined.loops[0].closed, `接上后外沿连成一个环（${joined.loops.length} 个）`);
     const looseBox = solve({ nextId: 4, elems: { 2: box(2, -10, 10), 3: box(3, 30, 10) } });
-    check(top(joined, 2, 'FloorTopBorder') < top(looseBox, 2, 'FloorTopBorder') || top(joined, 2, 'FloorTopBorderless') !== top(looseBox, 2, 'FloorTopBorderless'), '路面贴着曲线路面的那条边开口');
+    // 贴着的那条边（x = 0）开口：边上的花纹不从边框（u = 0）开始，中间点离别的边还有一段，u 大于 0；封口时整条边 u 都是 0
+    const edgeU = (m: Solved) => {
+      const p = (m.meshes.get(2)!.parts as Record<string, { pos: number[]; uv: number[] }>).FloorTopBorder;
+      let u = 0;
+      for (let i = 0; i < p.pos.length / 3; i++) if (Math.abs(p.pos[i * 3]) < 1e-6) u = Math.max(u, Math.abs(p.uv[i * 2]));
+      return u;
+    };
+    check(edgeU(joined) > 1e-6 && edgeU(looseBox) < 1e-6, `路面贴着曲线路面的那条边开口（边上 u：接上 ${edgeU(joined)}，没接 ${edgeU(looseBox)}）`);
     // 样式不一样：不算接上
     const diff = solve({ nextId: 3, elems: { 1: road(), 2: box(2, -10, 10, { style: 'sink' }) } });
     check(top(diff, 1, 'FloorTopBorder') === closedTris, '样式不同不自动接');

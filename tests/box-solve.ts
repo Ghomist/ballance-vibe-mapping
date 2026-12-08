@@ -184,24 +184,39 @@ export function boxSolveScenarios(check: Check, scenario: Scenario) {
       }
       return n;
     };
-    for (const { name, build } of [...SCENES, { name: '报过的地图', build: () => reported }]) {
+    const long: Doc = { nextId: 4, elems: {
+      1: { id: 1, kind: 'box', x: -462.307, y: -20.708, z: 23.588, sx: 623.604, sy: 5, depth: 5, style: 'normal' } as Box,
+      2: { id: 2, kind: 'box', x: -331.57, y: -4.385, z: 23.588, sx: 5.972, sy: 5, depth: 5, style: 'normal' } as Box,
+      3: { id: 3, kind: 'box', x: -336.575, y: -15.708, z: 23.588, sx: 5.0005, sy: 16.9125, depth: 5, style: 'normal' } as Box,
+    } };
+    for (const { name, build } of [...SCENES, { name: '报过的地图', build: () => reported }, { name: '报过的长路', build: () => long }]) {
       const n = tjunctions(solve(build()));
       check(n === 0, `${name}：网格里有 ${n} 处 T 形接口（顶点落在别的边中间）`);
     }
   });
 
-  // 游戏引擎的限制：三角形不能太大太细长，路面网格每条边都不超过 MAX_TRI_EDGE（120 × 80 的大平台也要劈开，且不留 T 形接口）
-  scenario('box 求解：三角形边长不超过上限', () => {
+  // 游戏引擎的限制：三角形不能太大太细长。路面网格每个三角形的包围盒边长不超过 MAX_TRI_EDGE，也没有面积为 0 的。
+  // 「报过的长路」：600 多长的路面一侧接了两块、差 0.0005 没对齐，原来 earcut 出几百长的细条
+  scenario('box 求解：三角形不太大、不退化', () => {
     const big: Doc = { nextId: 2, elems: { 1: { id: 1, kind: 'box', x: 0, y: 0, z: 0, sx: 120, sy: 80, depth: 5, style: 'normal' } as Box } };
-    for (const { name, build } of [...SCENES, { name: '大平台', build: () => big }]) {
-      let worst = 0;
+    const long: Doc = { nextId: 4, elems: {
+      1: { id: 1, kind: 'box', x: -462.307, y: -20.708, z: 23.588, sx: 623.604, sy: 5, depth: 5, style: 'normal' } as Box,
+      2: { id: 2, kind: 'box', x: -331.57, y: -4.385, z: 23.588, sx: 5.972, sy: 5, depth: 5, style: 'normal' } as Box,
+      3: { id: 3, kind: 'box', x: -336.575, y: -15.708, z: 23.588, sx: 5.0005, sy: 16.9125, depth: 5, style: 'normal' } as Box,
+    } };
+    for (const { name, build } of [...SCENES, { name: '大平台', build: () => big }, { name: '报过的长路', build: () => long }]) {
+      let worst = 0, flat = 0;
       for (const mesh of solve(build()).meshes.values()) for (const part of Object.values(mesh.parts) as MeshPart[]) {
-        for (let i = 0; i < part.pos.length; i += 9) for (let e = 0; e < 3; e++) {
-          const a = i + e * 3, b = i + ((e + 1) % 3) * 3;
-          worst = Math.max(worst, Math.hypot(part.pos[a] - part.pos[b], part.pos[a + 1] - part.pos[b + 1], part.pos[a + 2] - part.pos[b + 2]));
+        const P = part.pos;
+        for (let i = 0; i < P.length; i += 9) {
+          for (let k = 0; k < 3; k++) worst = Math.max(worst, Math.max(P[i + k], P[i + 3 + k], P[i + 6 + k]) - Math.min(P[i + k], P[i + 3 + k], P[i + 6 + k]));
+          const u: V3 = [P[i + 3] - P[i], P[i + 4] - P[i + 1], P[i + 5] - P[i + 2]], v: V3 = [P[i + 6] - P[i], P[i + 7] - P[i + 1], P[i + 8] - P[i + 2]];
+          const L = Math.max(norm(u), norm(v), norm(sub(v, u)));
+          if (norm([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]) / L <= 1e-6) flat++;
         }
       }
-      check(worst <= MAX_TRI_EDGE + 1e-6, `${name}：最长的三角形边 ${worst.toFixed(2)} 超过 ${MAX_TRI_EDGE}`);
+      check(worst <= MAX_TRI_EDGE + 1e-6, `${name}：三角形的包围盒边长 ${worst.toFixed(2)} 超过 ${MAX_TRI_EDGE}`);
+      check(flat === 0, `${name}：有 ${flat} 个面积为 0 的三角形`);
     }
   });
 

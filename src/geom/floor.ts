@@ -633,3 +633,32 @@ export function limitTriSize(parts: Partial<Record<MatName, MeshPart>>, max = MA
     if (own) src.own = own;
   }
 }
+
+/**
+ * 去掉退化的三角形：高（2 × 面积 / 最长边）不到 minH 的。三个点几乎在一条线上的细条游戏引擎里会出问题；
+ * 它们只出在路面差一点点（不到 0.001）没对齐的地方——求解如实切出了那么窄的一条——去掉后留下的缝看不见，球也感觉不到
+ */
+export function dropDegenerate(parts: Partial<Record<MatName, MeshPart>>, minH = 1e-3) {
+  for (const part of Object.values(parts)) {
+    const src = part!, P = src.pos, U = src.uv;
+    const keep: number[] = [];
+    for (let i = 0, t = 0; i < P.length; i += 9, t++) {
+      const ux = P[i + 3] - P[i], uy = P[i + 4] - P[i + 1], uz = P[i + 5] - P[i + 2];
+      const vx = P[i + 6] - P[i], vy = P[i + 7] - P[i + 1], vz = P[i + 8] - P[i + 2];
+      const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+      const wx = P[i + 6] - P[i + 3], wy = P[i + 7] - P[i + 4], wz = P[i + 8] - P[i + 5];
+      const L = Math.sqrt(Math.max(ux * ux + uy * uy + uz * uz, vx * vx + vy * vy + vz * vz, wx * wx + wy * wy + wz * wz));
+      // 高（2 × 面积 / 最长边）
+      if (L > 0 && Math.hypot(cx, cy, cz) / L > minH) keep.push(t);
+    }
+    if (keep.length === P.length / 9) continue;
+    const pos: number[] = [], uv: number[] = [], own: number[] | undefined = src.own ? [] : undefined;
+    for (const t of keep) {
+      for (let k = 0; k < 9; k++) pos.push(P[t * 9 + k]);
+      for (let k = 0; k < 6; k++) uv.push(U[t * 6 + k]);
+      if (own) own.push(src.own![t]);
+    }
+    src.pos = pos; src.uv = uv;
+    if (own) src.own = own;
+  }
+}
