@@ -4,6 +4,11 @@ export interface ChangeEntry { version: string; date: string; items: string[] }
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    version: '2026.12.08.2', date: '2026-12-08', items: [
+      '路面网格里的大三角形会劈小：每条边不超过 50，大平台、长直道不再出现又长又细的三角形（游戏引擎对这种三角形处理不好）',
+    ],
+  },
+  {
     version: '2026.12.08', date: '2026-12-08', items: [
       '适配新版 Rockoon：内嵌的制图器能重新连上，打开、保存、试玩恢复正常',
       '内嵌在 Rockoon 里时，导出 NMO、保存为文件、导出 OBJ / glTF 都直接存进游戏的 ModLoader/Maps，不再走浏览器下载',

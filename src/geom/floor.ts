@@ -577,3 +577,59 @@ export function fixTJunctions(parts: Partial<Record<MatName, MeshPart>>) {
     if (own) src.own = own;
   }
 }
+
+/** 游戏引擎里三角形不能太大太细长：任何一条边都不超过这个长度（包围盒边长也就不超过它） */
+export const MAX_TRI_EDGE = 50;
+
+/**
+ * 限制三角形大小：有边长超过 MAX_TRI_EDGE 的三角形，从最长的那条边的中点劈开，直到每条边都不超过。
+ * 一条边劈不劈、劈在哪只看这条边自己的长度（长于上限就劈中点，两半再各自看），
+ * 所以两个三角形共用的边两边劈出来的点完全一样，不会在两个网格之间留下 T 形接口；
+ * 同一个网格里先劈的这一边的点落在邻居的长边上的情况由随后的 fixTJunctions 处理（只会更碎，不会更大）。
+ * UV 线性插值；路面在一个三角形上本来就是线性的，结果不变。
+ */
+export function limitTriSize(parts: Partial<Record<MatName, MeshPart>>, max = MAX_TRI_EDGE) {
+  const M2 = max * max * (1 + 1e-9);
+  for (const part of Object.values(parts)) {
+    const src = part!, P = src.pos, U = src.uv;
+    let any = false;
+    for (let i = 0; i < P.length && !any; i += 9) for (let e = 0; e < 3; e++) {
+      const a = i + e * 3, b = i + ((e + 1) % 3) * 3;
+      if ((P[a] - P[b]) ** 2 + (P[a + 1] - P[b + 1]) ** 2 + (P[a + 2] - P[b + 2]) ** 2 > M2) { any = true; break; }
+    }
+    if (!any) continue;
+    const pos: number[] = [], uv: number[] = [], own: number[] | undefined = src.own ? [] : undefined;
+    for (let i = 0, t = 0; i < P.length; i += 9, t++) {
+      const ui = (i / 3) * 2, o = src.own?.[t];
+      const stack: { p: V3[]; u: V2[] }[] = [{
+        p: [[P[i], P[i + 1], P[i + 2]], [P[i + 3], P[i + 4], P[i + 5]], [P[i + 6], P[i + 7], P[i + 8]]],
+        u: [[U[ui], U[ui + 1]], [U[ui + 2], U[ui + 3]], [U[ui + 4], U[ui + 5]]],
+      }];
+      // 劈出来的两个按顺序处理，三角形的先后和原来一致
+      while (stack.length) {
+        const tr = stack.pop()!;
+        let e = -1, best = M2;
+        for (let k = 0; k < 3; k++) {
+          const A = tr.p[k], B = tr.p[(k + 1) % 3];
+          const d = (A[0] - B[0]) ** 2 + (A[1] - B[1]) ** 2 + (A[2] - B[2]) ** 2;
+          if (d > best) { best = d; e = k; }
+        }
+        if (e < 0) {
+          for (let k = 0; k < 3; k++) { pos.push(tr.p[k][0], tr.p[k][1], tr.p[k][2]); uv.push(tr.u[k][0], tr.u[k][1]); }
+          if (own) own.push(o ?? -1);
+          continue;
+        }
+        const j = (e + 1) % 3, A = tr.p[e], B = tr.p[j], UA = tr.u[e], UB = tr.u[j];
+        const mid: V3 = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2, (A[2] + B[2]) / 2];
+        const mu: V2 = [(UA[0] + UB[0]) / 2, (UA[1] + UB[1]) / 2];
+        // 绕序不变：一个把 j 换成中点，另一个把 e 换成中点
+        const a = { p: tr.p.slice(), u: tr.u.slice() }, b = { p: tr.p.slice(), u: tr.u.slice() };
+        a.p[j] = mid; a.u[j] = mu;
+        b.p[e] = mid; b.u[e] = mu;
+        stack.push(b, a);
+      }
+    }
+    src.pos = pos; src.uv = uv;
+    if (own) src.own = own;
+  }
+}

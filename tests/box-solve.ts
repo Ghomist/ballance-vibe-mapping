@@ -4,6 +4,7 @@
 // 数组自洽、不退化、朝向、花纹 u 范围、外沿环、资产、接缝连续、确定性、无悬浮几何…
 // 期望值（三角形数、面积这类粗粒度数字）留给 tests/box/golden.ts。
 import type { MatName, MeshPart } from '../src/geom/floor';
+import { MAX_TRI_EDGE } from '../src/geom/floor';
 import { edgeAt } from '../src/box/guard';
 import { project } from '../src/model/outline';
 import { SCENES } from '../src/box/scenes';
@@ -186,6 +187,21 @@ export function boxSolveScenarios(check: Check, scenario: Scenario) {
     for (const { name, build } of [...SCENES, { name: '报过的地图', build: () => reported }]) {
       const n = tjunctions(solve(build()));
       check(n === 0, `${name}：网格里有 ${n} 处 T 形接口（顶点落在别的边中间）`);
+    }
+  });
+
+  // 游戏引擎的限制：三角形不能太大太细长，路面网格每条边都不超过 MAX_TRI_EDGE（120 × 80 的大平台也要劈开，且不留 T 形接口）
+  scenario('box 求解：三角形边长不超过上限', () => {
+    const big: Doc = { nextId: 2, elems: { 1: { id: 1, kind: 'box', x: 0, y: 0, z: 0, sx: 120, sy: 80, depth: 5, style: 'normal' } as Box } };
+    for (const { name, build } of [...SCENES, { name: '大平台', build: () => big }]) {
+      let worst = 0;
+      for (const mesh of solve(build()).meshes.values()) for (const part of Object.values(mesh.parts) as MeshPart[]) {
+        for (let i = 0; i < part.pos.length; i += 9) for (let e = 0; e < 3; e++) {
+          const a = i + e * 3, b = i + ((e + 1) % 3) * 3;
+          worst = Math.max(worst, Math.hypot(part.pos[a] - part.pos[b], part.pos[a + 1] - part.pos[b + 1], part.pos[a + 2] - part.pos[b + 2]));
+        }
+      }
+      check(worst <= MAX_TRI_EDGE + 1e-6, `${name}：最长的三角形边 ${worst.toFixed(2)} 超过 ${MAX_TRI_EDGE}`);
     }
   });
 

@@ -11,7 +11,7 @@
 //    得到的每一小块上距离都是一个线性函数，顶点上算出的 UV、高度插值后是精确的。
 //    每个 box 只在自己的格子里生成网格，但距离场看的是整片路面，所以接缝两边算出来的结果完全一致。
 import type { MatName, MeshPart, V2, V3 } from '../geom/floor';
-import { fixTJunctions } from '../geom/floor';
+import { fixTJunctions, limitTriSize } from '../geom/floor';
 import { type Edge as OEdge, type Loop, bridgeGaps, loopsFromEdges, push as pushEdge } from '../model/outline';
 import {
   type AssetElem, BAND, Box, DX, DY, Dir, Doc, EPS_TOUCH, Elem, FaceKind, Obj, Piece, type RailElem, SINK_DEPTH, Style,
@@ -1640,7 +1640,8 @@ function meshLayer(L: Layer, out: Map<number, ElemMeshOut>) {
     return parts;
   };
   // 新算的网格去掉 T 形接口（合并小块时去掉的共线点正是相邻部分接上来的地方），再放进缓存
-  for (const m of builders.values()) fixTJunctions(m.parts);
+  // 先把太大太细长的三角形劈小（游戏引擎的限制），再去掉 T 形接口
+  for (const m of builders.values()) { limitTriSize(m.parts); fixTJunctions(m.parts); }
   for (const [id, m] of builders) { const sig = compSig.get(id); if (sig !== undefined) nextMeshCache.set(sig, { id, parts: copyParts(m.parts) }); }
   for (const [id, hit] of cached) {
     const b = new MeshBuilder();
