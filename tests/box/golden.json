@@ -1,93 +1,93 @@
 {
   "最小场景": {
     "meshes": 2,
-    "tris": 38,
+    "tris": 74,
     "topArea": 150,
     "loops": 1,
     "assets": 6,
     "mats": {
-      "FloorTopBorder": 18,
-      "FloorSide": 20
+      "FloorTopBorder": 38,
+      "FloorSide": 36
     }
   },
   "完整小关卡": {
     "meshes": 10,
-    "tris": 283,
+    "tris": 481,
     "topArea": 890,
     "loops": 2,
     "assets": 8,
     "mats": {
-      "FloorTopBorder": 112,
-      "FloorSide": 88,
-      "FloorTopBorderless": 57,
-      "FloorTopProfil": 20,
+      "FloorTopBorder": 188,
+      "FloorSide": 164,
+      "FloorTopBorderless": 79,
+      "FloorTopProfil": 44,
       "FloorTopProfilFlat": 6
     }
   },
   "路面拼接": {
     "meshes": 20,
-    "tris": 891,
+    "tris": 1739,
     "topArea": 3183,
     "loops": 20,
     "assets": 0,
     "mats": {
-      "FloorTopBorder": 484,
-      "FloorSide": 342,
-      "FloorTopBorderless": 51,
-      "FloorTopProfil": 14
+      "FloorTopBorder": 920,
+      "FloorSide": 658,
+      "FloorTopBorderless": 117,
+      "FloorTopProfil": 44
     }
   },
   "样式与转换": {
     "meshes": 33,
-    "tris": 680,
+    "tris": 1426,
     "topArea": 3739,
     "loops": 13,
     "assets": 0,
     "mats": {
-      "FloorTopBorder": 108,
-      "FloorSide": 262,
-      "FloorTopBorderless": 87,
-      "FloorTopProfil": 150,
-      "FloorTopFlat": 55,
+      "FloorTopBorder": 192,
+      "FloorSide": 508,
+      "FloorTopBorderless": 255,
+      "FloorTopProfil": 339,
+      "FloorTopFlat": 114,
       "FloorTopProfilFlat": 18
     }
   },
   "坡": {
     "meshes": 27,
-    "tris": 829,
+    "tris": 1360,
     "topArea": 2405.5,
     "loops": 9,
     "assets": 0,
     "mats": {
-      "FloorTopBorder": 319,
-      "FloorSide": 230,
-      "FloorTopBorderless": 126,
-      "FloorTopProfil": 145,
+      "FloorTopBorder": 503,
+      "FloorSide": 408,
+      "FloorTopBorderless": 206,
+      "FloorTopProfil": 234,
       "FloorTopProfilFlat": 9
     }
   },
   "机关与盘点": {
     "meshes": 11,
-    "tris": 222,
+    "tris": 409,
     "topArea": 1000,
     "loops": 10,
     "assets": 17,
     "mats": {
-      "FloorTopBorder": 72,
-      "FloorSide": 112,
-      "FloorTopBorderless": 12,
-      "FloorTopProfil": 26
+      "FloorTopBorder": 107,
+      "FloorSide": 182,
+      "FloorTopBorderless": 52,
+      "FloorTopProfil": 68
     }
   },
   "钢轨": {
     "meshes": 5,
-    "tris": 78,
+    "tris": 134,
     "topArea": 325,
     "loops": 5,
     "assets": 0,
     "mats": {
-      "FloorTopBorder": 34,
-      "FloorSide": 44
+      "FloorTopBorder": 62,
+      "FloorSide": 72
     }
   }
 }

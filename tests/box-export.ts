@@ -2,7 +2,7 @@
 //
 // 这里不碰浏览器：素材库直接从 public/nmo-lib.json 读进内存交给 buildNmoDoc，
 // 所以 exportBoxScene → buildNmoDoc → writeNmo → readNmo 整条链在 Node 里就能跑完。
-import { exportBoxScene, zoneTris } from '../src/box/export';
+import { FLOOR_MAX_TRIS, exportBoxScene, zoneTris } from '../src/box/export';
 import { solve } from '../src/box/solve';
 import { buildNmoDoc } from '../src/export/nmo-scene';
 import { writeNmo } from '../src/export/nmo';
@@ -84,6 +84,15 @@ export function boxExportScenarios(check: Check, scenario: Scenario) {
     const unknown = exportBoxScene(doc([box(1, 0, 0), obj(2, 'P_Not_A_Thing', 1, 1)]));
     check(unknown.warnings.includes('未知物件类型 P_Not_A_Thing'), `未知物件应给出警告：${unknown.warnings.join(' / ')}`);
     check(!unknown.elements.some((e) => e.type === 'P_Not_A_Thing'), '未知物件不应进占位符');
+  });
+
+  // 路面切成了小三角形：很大一片连通的路面超过 NMO 一个物体 65535 个顶点的上限时，要分成几个物体
+  scenario('场景描述：很大的路面分成几个物体，每个不超过顶点上限', () => {
+    const doc: Doc = { nextId: 2, elems: { 1: { id: 1, kind: 'box', x: 0, y: 0, z: 0, sx: 700, sy: 700, depth: 5, style: 'normal' } as Box } };
+    const floors = exportBoxScene(doc).meshes.filter((m) => m.kind === 'floor');
+    const tris = floors.map((m) => m.parts.reduce((a, p) => a + p.pos.length / 9, 0));
+    check(floors.length > 1 && tris.every((n) => n <= FLOOR_MAX_TRIS), `分成几个物体，每个不超过 ${FLOOR_MAX_TRIS} 个三角形（${tris.join(' / ')}）`);
+    check(new Set(floors.map((m) => m.name)).size === floors.length, '物体名字不重复');
   });
 
   scenario('场景描述：占位符的小节号', () => {

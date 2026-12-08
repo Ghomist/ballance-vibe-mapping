@@ -578,8 +578,11 @@ export function fixTJunctions(parts: Partial<Record<MatName, MeshPart>>) {
   }
 }
 
-/** 游戏引擎里三角形不能太大太细长：任何一条边都不超过这个长度（包围盒边长也就不超过它） */
-export const MAX_TRI_EDGE = 50;
+/**
+ * 三角形任何一条边都不超过这个长度。Virtools 里一个平面上有很长的边时，边两侧的反光会不一样（看起来像法线不对），
+ * 所以平面要切成小而均匀的三角形
+ */
+export const MAX_TRI_EDGE = 10;
 
 /**
  * 限制三角形大小：有边长超过 MAX_TRI_EDGE 的三角形，从最长的那条边的中点劈开，直到每条边都不超过。

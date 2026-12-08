@@ -195,7 +195,7 @@ export function boxSolveScenarios(check: Check, scenario: Scenario) {
     }
   });
 
-  // 游戏引擎的限制：三角形不能太大太细长。路面网格每个三角形的包围盒边长不超过 MAX_TRI_EDGE，也没有面积为 0 的。
+  // 游戏引擎的限制：三角形不能太大太细长。路面网格每个三角形的边都不超过 MAX_TRI_EDGE（平面上的长边两侧反光不一样），也没有面积为 0 的。
   // 「报过的长路」：600 多长的路面一侧接了两块、差 0.0005 没对齐，原来 earcut 出几百长的细条
   scenario('box 求解：三角形不太大、不退化', () => {
     const big: Doc = { nextId: 2, elems: { 1: { id: 1, kind: 'box', x: 0, y: 0, z: 0, sx: 120, sy: 80, depth: 5, style: 'normal' } as Box } };
@@ -209,13 +209,13 @@ export function boxSolveScenarios(check: Check, scenario: Scenario) {
       for (const mesh of solve(build()).meshes.values()) for (const part of Object.values(mesh.parts) as MeshPart[]) {
         const P = part.pos;
         for (let i = 0; i < P.length; i += 9) {
-          for (let k = 0; k < 3; k++) worst = Math.max(worst, Math.max(P[i + k], P[i + 3 + k], P[i + 6 + k]) - Math.min(P[i + k], P[i + 3 + k], P[i + 6 + k]));
           const u: V3 = [P[i + 3] - P[i], P[i + 4] - P[i + 1], P[i + 5] - P[i + 2]], v: V3 = [P[i + 6] - P[i], P[i + 7] - P[i + 1], P[i + 8] - P[i + 2]];
           const L = Math.max(norm(u), norm(v), norm(sub(v, u)));
+          worst = Math.max(worst, L);
           if (norm([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]) / L <= 1e-6) flat++;
         }
       }
-      check(worst <= MAX_TRI_EDGE + 1e-6, `${name}：三角形的包围盒边长 ${worst.toFixed(2)} 超过 ${MAX_TRI_EDGE}`);
+      check(worst <= MAX_TRI_EDGE + 1e-6, `${name}：三角形最长的边 ${worst.toFixed(2)} 超过 ${MAX_TRI_EDGE}`);
       check(flat === 0, `${name}：有 ${flat} 个面积为 0 的三角形`);
     }
   });

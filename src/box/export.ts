@@ -44,6 +44,9 @@ export function zoneTris(z: ZoneElem): number[] {
 
 const r5 = (v: number) => Math.round(v * 1e5) / 1e5;
 
+/** 一个路面物体最多这么多三角形：最多 3 倍的顶点，在 NMO 的 65535 个顶点以内 */
+export const FLOOR_MAX_TRIS = 20000;
+
 export function exportBoxScene(doc: Doc): SceneDesc {
   const warnings: string[] = [];
   const elems = Object.values(doc.elems);
@@ -57,16 +60,24 @@ export function exportBoxScene(doc: Doc): SceneDesc {
 
   const solved = solve(doc);
 
-  // ---- 路面：每个元素一个物体 ----
+  // ---- 路面：每片连通的路面一个物体 ----
+  // NMO 的面用 16 位顶点下标，一个物体最多 65535 个顶点；路面切成了小三角形，很大一片连通的路面会超，
+  // 所以超过 FLOOR_MAX_TRIS 个三角形（最多 3 倍的顶点）就按三角形的先后（大致按格子）分成几个物体
   const meshes: SceneMesh[] = [];
   let fi = 0;
   for (const m of solved.meshes.values()) {
-    const parts: SceneMeshPart[] = [];
+    let parts: SceneMeshPart[] = [], tris = 0;
+    const flush = () => { if (parts.length) meshes.push({ name: `A_Floor_BVM_${String(++fi).padStart(2, '0')}`, kind: 'floor', parts }); parts = []; tris = 0; };
     for (const [mat, part] of Object.entries(m.parts)) {
       if (!part || !part.pos.length) continue;
-      parts.push({ mat, pos: part.pos.map(r5), uv: part.uv.map(r5) });
+      for (let t = 0; t < part.pos.length / 9;) {
+        if (tris >= FLOOR_MAX_TRIS) flush();
+        const n = Math.min(part.pos.length / 9 - t, FLOOR_MAX_TRIS - tris);
+        parts.push({ mat, pos: part.pos.slice(t * 9, (t + n) * 9).map(r5), uv: part.uv.slice(t * 6, (t + n) * 6).map(r5) });
+        t += n; tris += n;
+      }
     }
-    if (parts.length) meshes.push({ name: `A_Floor_BVM_${String(++fi).padStart(2, '0')}`, kind: 'floor', parts });
+    flush();
   }
 
   // ---- 钢轨：头尾相接的合成一个物体，接头处法线和 UV 才连续 ----
