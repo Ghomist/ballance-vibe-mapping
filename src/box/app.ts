@@ -1026,8 +1026,8 @@ function marks(ps: P3[], shape: keyof typeof TEX, color: number, size: number, o
   return m;
 }
 
-/** 自动对齐的吸附距离（屏幕像素）：小一点，靠近了才轻轻贴上，免得拖起来一顿一顿的 */
-const ALIGN_PX = 5;
+/** 自动对齐的吸附距离（屏幕像素）：每次只对齐最近的一个东西，范围可以放宽一点，不容易差一点没对上 */
+const ALIGN_PX = 8;
 
 /** 元素外形的 8 个角：顶面 4 个（x0y0、x1y0、x1y1、x0y1），再是底面 4 个；机关按模型的包围盒 */
 /**
@@ -1541,6 +1541,28 @@ function gridDelta(b: Bounds, d: V3, axes: (0 | 1 | 2)[] = [0, 1, 2]): V3 {
 const unionB = (a: Bounds, b: Bounds): Bounds => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), z0: Math.min(a.z0, b.z0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1), z1: Math.max(a.z1, b.z1) });
 const shiftB = (b: Bounds, d: V3): Bounds => ({ x0: b.x0 + d[0], x1: b.x1 + d[0], y0: b.y0 + d[1], y1: b.y1 + d[1], z0: b.z0 + d[2], z1: b.z1 + d[2] });
 
+const boundsGap = (m: Bounds, o: Bounds) => Math.hypot(Math.max(0, o.x0 - m.x1, m.x0 - o.x1), Math.max(0, o.y0 - m.y1, m.y0 - o.y1), Math.max(0, o.z0 - m.z1, m.z0 - o.z1));
+/**
+ * 对齐目标的远近：包围盒之间的距离；一样近（都贴着）再比中心。
+ * 整个罩住选中东西（水平方向）的大平台不算贴着：按选中的东西离它最近的那条边算，不然站在平台上就永远只能和平台对齐
+ */
+function byNearness(m: Bounds, es: Elem[]): Elem[] {
+  const mc = [(m.x0 + m.x1) / 2, (m.y0 + m.y1) / 2, (m.z0 + m.z1) / 2];
+  const key = (e: Elem) => {
+    const o = elemBounds(e);
+    let g = boundsGap(m, o);
+    if (o.x0 <= m.x0 && o.x1 >= m.x1 && o.y0 <= m.y0 && o.y1 >= m.y1) g = Math.hypot(Math.min(m.x0 - o.x0, o.x1 - m.x1, m.y0 - o.y0, o.y1 - m.y1), Math.max(0, o.z0 - m.z1, m.z0 - o.z1));
+    return { e, g: Math.round(g * 100) / 100, c: Math.hypot((o.x0 + o.x1) / 2 - mc[0], (o.y0 + o.y1) / 2 - mc[1], (o.z0 + o.z1) / 2 - mc[2]) };
+  };
+  return es.map(key).sort((u, v) => u.g - v.g || u.c - v.c).map((k) => k.e);
+}
+
+/** 能参与对齐的东西（没藏起来、离 m 不超过设置里的范围），由近到远 */
+function alignOthers(m: Bounds, skip: Set<number>): Elem[] {
+  const R = prefs.alignRange > 0 ? prefs.alignRange : 20;
+  return byNearness(m, Object.values(doc.elems).filter((e) => !skip.has(e.id) && !hiddenElem(e) && boundsGap(m, elemBounds(e)) <= R));
+}
+
 /** 自动对齐：选中整体的边 / 中线 / 顶面与别的元素足够近时对齐，返回修正后的移动量，并记下辅助面 */
 function alignDelta(b: Bounds, d: V3, axes: (0 | 1 | 2)[], near: THREE.Vector3, orig?: Map<number, string>): V3 {
   guides = [];
@@ -1555,9 +1577,8 @@ function alignDelta(b: Bounds, d: V3, axes: (0 | 1 | 2)[], near: THREE.Vector3, 
     return a === 0 ? [x.x0, x.x1, (x.x0 + x.x1) / 2] : a === 1 ? [x.y0, x.y1, (x.y0 + x.y1) / 2] : [x.z1, x.z0];
   };
   // 只和附近的元素对齐：包围盒之间的距离不超过设置里的范围（远处的东西就算坐标碰巧接近也不算）
-  const mb = shiftB(b, d), R = prefs.alignRange > 0 ? prefs.alignRange : 20;
-  const gap = (o: Bounds) => Math.hypot(Math.max(0, o.x0 - mb.x1, mb.x0 - o.x1), Math.max(0, o.y0 - mb.y1, mb.y0 - o.y1), Math.max(0, o.z0 - mb.z1, mb.z0 - o.z1));
-  const others = Object.values(doc.elems).filter((e) => !sel.has(e.id) && !hiddenElem(e) && gap(elemBounds(e)) <= R);
+  const mb = shiftB(b, d);
+  const others = alignOthers(mb, sel);
   // 选中的东西按拖动开始时的样子算（文档里的已经挪过了，再加 d 会算两遍）
   const keep = new Set(alignIds(sel));
   const selElems = (orig ? [...orig.values()].map((js) => JSON.parse(js) as Elem) : [...sel].map((id) => doc.elems[id]).filter(Boolean)).filter((e) => keep.has(e.id));
@@ -1566,35 +1587,37 @@ function alignDelta(b: Bounds, d: V3, axes: (0 | 1 | 2)[], near: THREE.Vector3, 
   const myPts = onlyPresets ? selElems.flatMap((e) => { const f = feats(e); return [...f.verts, ...f.mids]; }) : [];
   const otherPts = new Map<Elem, P3[]>();
   const ptsOf = (e: Elem) => { let r = otherPts.get(e); if (!r) { const f = feats(e); r = [...f.verts, ...f.mids]; otherPts.set(e, r); } return r; };
-  const hits: { a: 0 | 1 | 2; value: number; ob: Bounds; mine?: P3; other?: P3 }[] = [];
-  for (const a of axes) {
-    let best: { diff: number; value: number; ob: Bounds; mine?: P3; other?: P3 } | null = null;
-    if (onlyPresets) {
-      for (const mp of myPts) {
-        const m = mp[a] + d[a];
-        for (const oe of others) {
-          const ob = elemBounds(oe);
-          // 对方也是按吸附点的：用它的点；按包围盒的：两边和中线，参考线连到包围盒上离这个点最近的地方
+  // 只认一个目标：按远近排好，第一个能对上的就是它，各个轴都只和它对齐。
+  // 不然 X 对上一个、Y 对上另一个，挨得近又没对齐的两个东西会同时冒出两条分不清的参考线
+  const hitsWith = (oe: Elem) => {
+    const ob = elemBounds(oe);
+    const hits: { a: 0 | 1 | 2; diff: number; value: number; ob: Bounds; mine?: P3; other?: P3 }[] = [];
+    for (const a of axes) {
+      let best: { diff: number; value: number; mine?: P3; other?: P3 } | null = null;
+      if (onlyPresets) {
+        // 对方也是按吸附点的：用它的点；按包围盒的：两边和中线，参考线连到包围盒上离这个点最近的地方
+        for (const mp of myPts) {
+          const m = mp[a] + d[a];
           const cands: P3[] = presetOnly(oe) ? ptsOf(oe) : vals(oe, a).map((v) => { const q: P3 = [Math.min(Math.max(mp[0] + d[0], ob.x0), ob.x1), Math.min(Math.max(mp[1] + d[1], ob.y0), ob.y1), Math.min(Math.max(mp[2] + d[2], ob.z0), ob.z1)]; q[a] = v; return q; });
           for (const q of cands) {
             const diff = q[a] - m;
-            if (Math.abs(diff) < thr && (!best || Math.abs(diff) < Math.abs(best.diff))) best = { diff, value: q[a], ob, mine: mp, other: q };
+            if (Math.abs(diff) < thr && (!best || Math.abs(diff) < Math.abs(best.diff))) best = { diff, value: q[a], mine: mp, other: q };
           }
         }
+      } else {
+        const base = a === 0 ? [b.x0, b.x1, (b.x0 + b.x1) / 2] : a === 1 ? [b.y0, b.y1, (b.y0 + b.y1) / 2] : [b.z1, b.z0];
+        for (const v of vals(oe, a)) for (const m0 of base) {
+          const diff = v - (m0 + d[a]);
+          if (Math.abs(diff) < thr && (!best || Math.abs(diff) < Math.abs(best.diff))) best = { diff, value: v };
+        }
       }
-    } else {
-      const base = a === 0 ? [b.x0, b.x1, (b.x0 + b.x1) / 2] : a === 1 ? [b.y0, b.y1, (b.y0 + b.y1) / 2] : [b.z1, b.z0];
-      const mine = base.map((v) => v + d[a]);
-      for (const oe of others) for (const v of vals(oe, a)) for (const m of mine) {
-        const ob = elemBounds(oe);
-        const diff = v - m;
-        if (Math.abs(diff) < thr && (!best || Math.abs(diff) < Math.abs(best.diff))) best = { diff, value: v, ob };
-      }
+      if (best) hits.push({ a, ob, ...best });
     }
-    if (!best) continue;
-    out[a] += best.diff;
-    hits.push({ a, value: best.value, ob: best.ob, mine: best.mine, other: best.other });
-  }
+    return hits;
+  };
+  let hits: ReturnType<typeof hitsWith> = [];
+  for (const oe of others) { hits = hitsWith(oe); if (hits.length) break; }
+  for (const h of hits) out[h.a] += h.diff;
   // 辅助面盖住正在操作的物体和对齐到的物体，一眼看出是和谁对齐；按吸附点对齐的画那两个点
   for (const h of hits) {
     const pts: [P3, P3] | undefined = h.mine && h.other ? [[h.mine[0] + out[0], h.mine[1] + out[1], h.mine[2] + out[2]], h.other] : undefined;
@@ -2485,8 +2508,11 @@ function resizeTo(d: Extract<Drag, { t: 'size' }>, p: THREE.Vector3) {
   if (alignOn && !o.ang) {
     const thr = worldPerPx(p) * ALIGN_PX;
     let best: { diff: number; ob: Bounds } | null = null;
-    for (const ob of Object.values(doc.elems).filter((x) => x.id !== o.id).map(elemBounds)) {
+    // 和移动一样只认最近的一个能对上的东西
+    for (const x of alignOthers(elemBounds(o), new Set([o.id]))) {
+      const ob = elemBounds(x);
       for (const v of ax === 0 ? [ob.x0, ob.x1] : [ob.y0, ob.y1]) { const diff = v - raw; if (Math.abs(diff) < thr && (!best || Math.abs(diff) < Math.abs(best.diff))) best = { diff, ob }; }
+      if (best) break;
     }
     if (best) { snap = raw + best.diff; guides.push({ axis: ax, value: snap, m: elemBounds(o), o: best.ob }); }
   }
@@ -2556,9 +2582,9 @@ function tiltTo(d: Extract<Drag, { t: 'tilt' }>, p: THREE.Vector3) {
   else if (k5 !== 0 && Math.abs(raw - other - k5 * 5) < thr) snap = other + k5 * 5;
   else if (alignOn) {
     let best: { diff: number; v: number; ob: Bounds } | null = null;
-    for (const ob of Object.values(doc.elems).filter((x) => x.id !== o.id).map(elemBounds)) {
-      const diff = ob.z1 - raw;
-      if (Math.abs(diff) < worldPerPx(p) * ALIGN_PX && (!best || Math.abs(diff) < Math.abs(best.diff))) best = { diff, v: ob.z1, ob };
+    for (const x of alignOthers(elemBounds(o), new Set([o.id]))) {
+      const ob = elemBounds(x), diff = ob.z1 - raw;
+      if (Math.abs(diff) < worldPerPx(p) * ALIGN_PX) { best = { diff, v: ob.z1, ob }; break; }
     }
     if (best) { snap = best.v; guides.push({ axis: 2, value: snap, m: elemBounds(o), o: best.ob }); }
   }

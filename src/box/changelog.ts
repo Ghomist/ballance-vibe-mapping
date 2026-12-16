@@ -4,6 +4,12 @@ export interface ChangeEntry { version: string; date: string; items: string[] }
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    version: '2026.12.16', date: '2026-12-16', items: [
+      '自动对齐每次只对齐一个东西：离拖着的东西最近、能对上的那个，X、Y、高度都只和它对齐，不会再同时冒出两条挨着的参考线分不清对上了谁；站在大平台上时按离平台边的远近算，不会总被平台抢走',
+      '自动对齐的吸附范围放宽一点（5 → 8 像素），差一点没对上的情况少了',
+    ],
+  },
+  {
     version: '2026.12.08.4', date: '2026-12-08', items: [
       '适配新版 Rockoon：内嵌的制图器能重新连上，打开、保存、试玩恢复正常',
       '内嵌在 Rockoon 里时，导出 NMO、保存为文件、导出 OBJ / glTF 都直接存进游戏的 ModLoader/Maps，不再走浏览器下载',
