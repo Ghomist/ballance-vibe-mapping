@@ -1543,24 +1543,33 @@ const shiftB = (b: Bounds, d: V3): Bounds => ({ x0: b.x0 + d[0], x1: b.x1 + d[0]
 
 const boundsGap = (m: Bounds, o: Bounds) => Math.hypot(Math.max(0, o.x0 - m.x1, m.x0 - o.x1), Math.max(0, o.y0 - m.y1, m.y0 - o.y1), Math.max(0, o.z0 - m.z1, m.z0 - o.z1));
 /**
- * 对齐目标的远近：包围盒之间的距离；一样近（都贴着）再比中心。
+ * 对齐目标按远近分组（包围盒之间的距离，一样近的一组，由近到远）。一组里挑谁由调用的地方按对得准不准来定：
+ * 推板这种两头都贴着路的，贴着的东西一大堆，按中心远近挑会挑到不相干的（以前就被路面上的护栏抢走过）。
  * 整个罩住选中东西（水平方向）的大平台不算贴着：按选中的东西离它最近的那条边算，不然站在平台上就永远只能和平台对齐
  */
-function byNearness(m: Bounds, es: Elem[]): Elem[] {
-  const mc = [(m.x0 + m.x1) / 2, (m.y0 + m.y1) / 2, (m.z0 + m.z1) / 2];
+function byNearness(m: Bounds, es: Elem[]): Elem[][] {
   const key = (e: Elem) => {
     const o = elemBounds(e);
     let g = boundsGap(m, o);
     if (o.x0 <= m.x0 && o.x1 >= m.x1 && o.y0 <= m.y0 && o.y1 >= m.y1) g = Math.hypot(Math.min(m.x0 - o.x0, o.x1 - m.x1, m.y0 - o.y0, o.y1 - m.y1), Math.max(0, o.z0 - m.z1, m.z0 - o.z1));
-    return { e, g: Math.round(g * 100) / 100, c: Math.hypot((o.x0 + o.x1) / 2 - mc[0], (o.y0 + o.y1) / 2 - mc[1], (o.z0 + o.z1) / 2 - mc[2]) };
+    return { e, g: Math.round(g * 100) / 100 };
   };
-  return es.map(key).sort((u, v) => u.g - v.g || u.c - v.c).map((k) => k.e);
+  const groups: Elem[][] = [];
+  let last = NaN;
+  for (const k of es.map(key).sort((u, v) => u.g - v.g)) {
+    if (k.g !== last) { groups.push([]); last = k.g; }
+    groups[groups.length - 1].push(k.e);
+  }
+  return groups;
 }
 
-/** 能参与对齐的东西（没藏起来、离 m 不超过设置里的范围），由近到远 */
-function alignOthers(m: Bounds, skip: Set<number>): Elem[] {
+/**
+ * 能参与对齐的东西（没藏起来、离 m 不超过设置里的范围），按远近分组。
+ * 护栏不算：它的包围盒在点外面留了余量、又从路端缩进去，拿它的边对齐必然差半格多
+ */
+function alignOthers(m: Bounds, skip: Set<number>): Elem[][] {
   const R = prefs.alignRange > 0 ? prefs.alignRange : 20;
-  return byNearness(m, Object.values(doc.elems).filter((e) => !skip.has(e.id) && !hiddenElem(e) && boundsGap(m, elemBounds(e)) <= R));
+  return byNearness(m, Object.values(doc.elems).filter((e) => e.kind !== 'guard' && !skip.has(e.id) && !hiddenElem(e) && boundsGap(m, elemBounds(e)) <= R));
 }
 
 /** 自动对齐：选中整体的边 / 中线 / 顶面与别的元素足够近时对齐，返回修正后的移动量，并记下辅助面 */
@@ -1587,7 +1596,7 @@ function alignDelta(b: Bounds, d: V3, axes: (0 | 1 | 2)[], near: THREE.Vector3, 
   const myPts = onlyPresets ? selElems.flatMap((e) => { const f = feats(e); return [...f.verts, ...f.mids]; }) : [];
   const otherPts = new Map<Elem, P3[]>();
   const ptsOf = (e: Elem) => { let r = otherPts.get(e); if (!r) { const f = feats(e); r = [...f.verts, ...f.mids]; otherPts.set(e, r); } return r; };
-  // 只认一个目标：按远近排好，第一个能对上的就是它，各个轴都只和它对齐。
+  // 只认一个目标：按远近分组，最近的、有能对上的那一组里挑对上轴最多、差得最少的那个，各个轴都只和它对齐。
   // 不然 X 对上一个、Y 对上另一个，挨得近又没对齐的两个东西会同时冒出两条分不清的参考线
   const hitsWith = (oe: Elem) => {
     const ob = elemBounds(oe);
@@ -1616,7 +1625,14 @@ function alignDelta(b: Bounds, d: V3, axes: (0 | 1 | 2)[], near: THREE.Vector3, 
     return hits;
   };
   let hits: ReturnType<typeof hitsWith> = [];
-  for (const oe of others) { hits = hitsWith(oe); if (hits.length) break; }
+  const cost = (hs: typeof hits) => hs.reduce((t, h) => t + Math.abs(h.diff), 0);
+  for (const group of others) {
+    for (const oe of group) {
+      const hs = hitsWith(oe);
+      if (hs.length > hits.length || (hs.length && hs.length === hits.length && cost(hs) < cost(hits))) hits = hs;
+    }
+    if (hits.length) break;
+  }
   for (const h of hits) out[h.a] += h.diff;
   // 辅助面盖住正在操作的物体和对齐到的物体，一眼看出是和谁对齐；按吸附点对齐的画那两个点
   for (const h of hits) {
@@ -2154,7 +2170,9 @@ function alignIds(ids: Iterable<number>): number[] {
   const list = [...ids].filter((id) => doc.elems[id]);
   const hasFloor = list.some((id) => isCheckpoint(doc.elems[id]));
   const out = hasFloor ? list.filter((id) => { const e = doc.elems[id]; return !(e.kind === 'obj' && CP_OBJ_TYPES.has(e.type)); }) : list;
-  return out.length ? out : list;
+  // 连着护栏一起选的：护栏的包围盒有余量，不拿它对齐（只选了护栏时照旧）
+  const noGuard = out.filter((id) => doc.elems[id].kind !== 'guard');
+  return noGuard.length ? noGuard : out.length ? out : list;
 }
 /** G：进入移动模式。dup：刚复制出来的（取消就删掉；复制时已经记过撤销） */
 function startGrab(mouse: { clientX: number; clientY: number }, dup = false) {
@@ -2507,11 +2525,13 @@ function resizeTo(d: Extract<Drag, { t: 'size' }>, p: THREE.Vector3) {
   guides = [];
   if (alignOn && !o.ang) {
     const thr = worldPerPx(p) * ALIGN_PX;
-    let best: { diff: number; ob: Bounds } | null = null;
+    let best = null as { diff: number; ob: Bounds } | null;
     // 和移动一样只认最近的一个能对上的东西
-    for (const x of alignOthers(elemBounds(o), new Set([o.id]))) {
-      const ob = elemBounds(x);
-      for (const v of ax === 0 ? [ob.x0, ob.x1] : [ob.y0, ob.y1]) { const diff = v - raw; if (Math.abs(diff) < thr && (!best || Math.abs(diff) < Math.abs(best.diff))) best = { diff, ob }; }
+    for (const group of alignOthers(elemBounds(o), new Set([o.id]))) {
+      for (const x of group) {
+        const ob = elemBounds(x);
+        for (const v of ax === 0 ? [ob.x0, ob.x1] : [ob.y0, ob.y1]) { const diff = v - raw; if (Math.abs(diff) < thr && (!best || Math.abs(diff) < Math.abs(best.diff))) best = { diff, ob }; }
+      }
       if (best) break;
     }
     if (best) { snap = raw + best.diff; guides.push({ axis: ax, value: snap, m: elemBounds(o), o: best.ob }); }
@@ -2581,10 +2601,13 @@ function tiltTo(d: Extract<Drag, { t: 'tilt' }>, p: THREE.Vector3) {
   else if (Math.abs(raw - other) < thr) { snap = other; label = ' · 水平'; }
   else if (k5 !== 0 && Math.abs(raw - other - k5 * 5) < thr) snap = other + k5 * 5;
   else if (alignOn) {
-    let best: { diff: number; v: number; ob: Bounds } | null = null;
-    for (const x of alignOthers(elemBounds(o), new Set([o.id]))) {
-      const ob = elemBounds(x), diff = ob.z1 - raw;
-      if (Math.abs(diff) < worldPerPx(p) * ALIGN_PX) { best = { diff, v: ob.z1, ob }; break; }
+    let best = null as { diff: number; v: number; ob: Bounds } | null;
+    for (const group of alignOthers(elemBounds(o), new Set([o.id]))) {
+      for (const x of group) {
+        const ob = elemBounds(x), diff = ob.z1 - raw;
+        if (Math.abs(diff) < worldPerPx(p) * ALIGN_PX && (!best || Math.abs(diff) < Math.abs(best.diff))) best = { diff, v: ob.z1, ob };
+      }
+      if (best) break;
     }
     if (best) { snap = best.v; guides.push({ axis: 2, value: snap, m: elemBounds(o), o: best.ob }); }
   }
